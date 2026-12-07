@@ -43,26 +43,8 @@ public class GoogleMailProvider : IMailProvider
             var collectedCount = 0;
             var sinceUnix = request.Since.ToUnixTimeSeconds();
             var query = $"after:{sinceUnix}";
-
-            if (!string.IsNullOrEmpty(request.Folder))
-            {
-                var systemFolders = new[]
-                {
-                    "inbox", "sent", "spam", "trash", "anywhere", "drafts", "important", "starred",
-                };
-                if (systemFolders.Contains(request.Folder.ToLower()))
-                {
-                    // Lowercased deliberately: the name was just matched against this list in
-                    // lowercase, so emitting the canonical spelling keeps the operator identical
-                    // whatever casing the caller used ("INBOX" and "inbox" must not differ).
-                    query = $"in:{request.Folder.ToLower()} {query}";
-                }
-                else
-                {
-                    var labelId = await GetFolderIdAsync(request.Folder, cancellationToken);
-                    query = $"label:{request.Folder} {query}";
-                }
-            }
+            var (folderOperator, folderLabelId) = await ResolveFolderAsync(request.Folder, cancellationToken);
+            if (folderOperator != null) query = $"{folderOperator} {query}";
 
             if (request.Until.HasValue)
             {
@@ -82,6 +64,7 @@ public class GoogleMailProvider : IMailProvider
             do
             {
                 var listUrl = $"{GmailApiBaseUrl}/users/me/messages?q={HttpUtility.UrlEncode(query)}&maxResults={pageSize}";
+                if (folderLabelId != null) listUrl += $"&labelIds={HttpUtility.UrlEncode(folderLabelId)}";
                 if (!string.IsNullOrEmpty(pageToken))
                 {
                     listUrl += $"&pageToken={pageToken}";
@@ -191,23 +174,8 @@ public class GoogleMailProvider : IMailProvider
         {
             var sinceUnix = since.ToUnixTimeSeconds();
             var query = $"after:{sinceUnix}";
-
-            if (!string.IsNullOrEmpty(folder))
-            {
-                var systemFolders = new[]
-                {
-                    "inbox", "sent", "spam", "trash", "anywhere", "drafts", "important", "starred",
-                };
-                if (systemFolders.Contains(folder.ToLower()))
-                {
-                    query = $"in:{folder} {query}";
-                }
-                else
-                {
-                    var labelId = await GetFolderIdAsync(folder, cancellationToken);
-                    query = $"label:{folder} {query}";
-                }
-            }
+            var (folderOperator, folderLabelId) = await ResolveFolderAsync(folder, cancellationToken);
+            if (folderOperator != null) query = $"{folderOperator} {query}";
 
             if (until.HasValue)
             {
@@ -221,6 +189,7 @@ public class GoogleMailProvider : IMailProvider
             do
             {
                 var listUrl = $"{GmailApiBaseUrl}/users/me/messages?q={HttpUtility.UrlEncode(query)}&maxResults={pageSize}";
+                if (folderLabelId != null) listUrl += $"&labelIds={HttpUtility.UrlEncode(folderLabelId)}";
                 if (!string.IsNullOrEmpty(pageToken))
                 {
                     listUrl += $"&pageToken={pageToken}";
@@ -534,6 +503,43 @@ public class GoogleMailProvider : IMailProvider
             throw;
         }
     }
+
+    /// <summary>
+    /// Folder names that map to a Gmail <c>in:</c> search keyword rather than a label. "All Mail" (Gmail's own name
+    /// for it, and the IMAP-style "[Gmail]/All Mail") means every message, as <c>in:anywhere</c> does.
+    /// </summary>
+    private static readonly Dictionary<string, string> SystemFolderOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["inbox"] = "in:inbox", ["sent"] = "in:sent", ["spam"] = "in:spam", ["trash"] = "in:trash",
+        ["drafts"] = "in:drafts", ["important"] = "in:important", ["starred"] = "in:starred",
+        ["anywhere"] = "in:anywhere", ["all mail"] = "in:anywhere", ["[gmail]/all mail"] = "in:anywhere",
+    };
+
+    /// <summary>
+    /// How a folder narrows a message search: a system keyword goes into the <c>q</c> search as an operator, and a
+    /// label goes in the separate <c>labelIds</c> parameter by its id. A label is never written into <c>q</c> as
+    /// <c>label:Name</c>: Gmail splits an unquoted name at its spaces, so "All Mail" or "Needs review" searched
+    /// for a label "All" plus the word "Mail" anywhere in the message. A name that is neither is an error rather
+    /// than a search that quietly matches the wrong mail. No folder means no narrowing.
+    /// </summary>
+    internal static (string? Operator, string? LabelId) FolderFilter(string? folder, IReadOnlyDictionary<string, string> labels)
+    {
+        if (string.IsNullOrEmpty(folder)) return (null, null);
+        if (SystemFolderOperators.TryGetValue(folder, out var op)) return (op, null);
+        if (labels.TryGetValue(folder, out var labelId)) return (null, labelId);
+        throw new InvalidOperationException($"Gmail has no folder or label named \"{folder}\".");
+    }
+
+    private async Task<(string? Operator, string? LabelId)> ResolveFolderAsync(string? folder, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(folder) || SystemFolderOperators.ContainsKey(folder)) return FolderFilter(folder, EmptyLabels);
+        var labels = await GetCachedLabelsAsync(cancellationToken);
+        // A label made in Gmail since the cache filled isn't in it yet: ask Gmail once before calling it unknown.
+        if (!labels.ContainsKey(folder)) labels = await GetCachedLabelsAsync(cancellationToken, refresh: true);
+        return FolderFilter(folder, labels);
+    }
+
+    private static readonly Dictionary<string, string> EmptyLabels = new();
 
     public async Task<string?> GetFolderIdAsync(string folderName, CancellationToken cancellationToken = default)
     {
@@ -1235,9 +1241,11 @@ public class GoogleMailProvider : IMailProvider
                 : e);
     }
 
-    private async Task<Dictionary<string, string>> GetCachedLabelsAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<string, string>> GetCachedLabelsAsync(CancellationToken cancellationToken, bool refresh = false)
     {
-        var cachedLabels = await _folderCache.GetAllFoldersAsync(gmailSettings.TenantId, gmailSettings.AccountId, cancellationToken);
+        var cachedLabels = refresh
+            ? new Dictionary<string, string>()
+            : await _folderCache.GetAllFoldersAsync(gmailSettings.TenantId, gmailSettings.AccountId, cancellationToken);
 
         if (cachedLabels.Count > 0)
         {
