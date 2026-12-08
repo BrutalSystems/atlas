@@ -9,6 +9,19 @@ public class FetchMessagesRequest
     public string? Folder { get; set; }
 
     /// <summary>
+    /// Only messages whose sender contains this (an address, domain or name). Providers that can search at the source
+    /// use it to narrow what they fetch, so <see cref="MaxCount"/> applies to matching mail rather than to the newest
+    /// mail of any kind. A provider that can't may ignore it: callers that need an exact match still filter.
+    /// </summary>
+    public string? From { get; set; }
+
+    /// <summary>
+    /// Only messages where every one of these words is in the subject or the sender. Like <see cref="From"/>, a
+    /// provider may use it to narrow the search at the source or ignore it.
+    /// </summary>
+    public IReadOnlyList<string>? Words { get; set; }
+
+    /// <summary>
     /// When true (the default), every provider accumulates filtered messages into the list it
     /// returns from <see cref="IMailProvider.FetchMessagesAsync"/>. Callers that only care about
     /// the <see cref="Filter"/> callback -- e.g. a scheduled sync that processes each message as

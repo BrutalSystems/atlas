@@ -45,6 +45,8 @@ public class GoogleMailProvider : IMailProvider
             var query = $"after:{sinceUnix}";
             var (folderOperator, folderLabelId) = await ResolveFolderAsync(request.Folder, cancellationToken);
             if (folderOperator != null) query = $"{folderOperator} {query}";
+            var searchTerms = SearchTerms(request.From, request.Words);
+            if (searchTerms != null) query += $" {searchTerms}";
 
             if (request.Until.HasValue)
             {
@@ -176,6 +178,8 @@ public class GoogleMailProvider : IMailProvider
             var query = $"after:{sinceUnix}";
             var (folderOperator, folderLabelId) = await ResolveFolderAsync(folder, cancellationToken);
             if (folderOperator != null) query = $"{folderOperator} {query}";
+            var searchTerms = SearchTerms(request.From, request.Words);
+            if (searchTerms != null) query += $" {searchTerms}";
 
             if (until.HasValue)
             {
@@ -540,6 +544,25 @@ public class GoogleMailProvider : IMailProvider
     }
 
     private static readonly Dictionary<string, string> EmptyLabels = new();
+
+    /// <summary>
+    /// The Gmail search terms for <see cref="FetchMessagesRequest.From"/> and <see cref="FetchMessagesRequest.Words"/>:
+    /// <c>from:"x"</c>, and for each word <c>{subject:"w" from:"w"}</c> (braces are Gmail's OR), so every word must be in
+    /// the subject or the sender. Gmail matches whole words, not substrings. Quotes are dropped from the values so a
+    /// value can't end its own quoted term. Null when there is nothing to search for.
+    /// </summary>
+    internal static string? SearchTerms(string? from, IReadOnlyList<string>? words)
+    {
+        static string Q(string v) => "\"" + v.Replace("\"", "").Trim() + "\"";
+        var terms = new List<string>();
+        if (!string.IsNullOrWhiteSpace(from) && from.Replace("\"", "").Trim().Length > 0) terms.Add($"from:{Q(from)}");
+        foreach (var w in words ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(w) || w.Replace("\"", "").Trim().Length == 0) continue;
+            terms.Add($"{{subject:{Q(w)} from:{Q(w)}}}");
+        }
+        return terms.Count == 0 ? null : string.Join(' ', terms);
+    }
 
     public async Task<string?> GetFolderIdAsync(string folderName, CancellationToken cancellationToken = default)
     {
