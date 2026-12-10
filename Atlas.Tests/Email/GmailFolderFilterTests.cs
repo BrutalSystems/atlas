@@ -22,9 +22,12 @@ public class GmailFolderFilterTests
     [InlineData("All Mail")]
     [InlineData("all mail")]
     [InlineData("[Gmail]/All Mail")]
-    [InlineData("anywhere")]
-    public void All_mail_searches_everywhere(string folder) =>
-        Assert.Equal(("in:anywhere", null), GoogleMailProvider.FolderFilter(folder, Labels));
+    public void All_mail_leaves_out_spam_and_trash_as_gmail_does(string folder) =>
+        Assert.Equal(("-in:spam -in:trash", null), GoogleMailProvider.FolderFilter(folder, Labels));
+
+    [Fact]
+    public void Anywhere_includes_spam_and_trash() =>
+        Assert.Equal(("in:anywhere", null), GoogleMailProvider.FolderFilter("anywhere", Labels));
 
     [Theory]
     [InlineData("INBOX", "in:inbox")]

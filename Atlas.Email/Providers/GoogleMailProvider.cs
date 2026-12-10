@@ -509,14 +509,19 @@ public class GoogleMailProvider : IMailProvider
     }
 
     /// <summary>
-    /// Folder names that map to a Gmail <c>in:</c> search keyword rather than a label. "All Mail" (Gmail's own name
-    /// for it, and the IMAP-style "[Gmail]/All Mail") means every message, as <c>in:anywhere</c> does.
+    /// Gmail's All Mail view: everything except Spam and Trash. <c>in:anywhere</c> would include both.
+    /// </summary>
+    private const string AllMailOperator = "-in:spam -in:trash";
+
+    /// <summary>
+    /// Folder names that map to Gmail search operators rather than a label. "All Mail" (Gmail's own name for it, and the
+    /// IMAP-style "[Gmail]/All Mail") leaves out Spam and Trash as Gmail does; "anywhere" includes them.
     /// </summary>
     private static readonly Dictionary<string, string> SystemFolderOperators = new(StringComparer.OrdinalIgnoreCase)
     {
         ["inbox"] = "in:inbox", ["sent"] = "in:sent", ["spam"] = "in:spam", ["trash"] = "in:trash",
         ["drafts"] = "in:drafts", ["important"] = "in:important", ["starred"] = "in:starred",
-        ["anywhere"] = "in:anywhere", ["all mail"] = "in:anywhere", ["[gmail]/all mail"] = "in:anywhere",
+        ["anywhere"] = "in:anywhere", ["all mail"] = AllMailOperator, ["[gmail]/all mail"] = AllMailOperator,
     };
 
     /// <summary>
